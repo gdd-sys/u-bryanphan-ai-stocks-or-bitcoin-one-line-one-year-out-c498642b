@@ -127,6 +127,79 @@ def validate_entry(entry: str = ENTRY) -> str:
     return entry
 
 
+def audit_call(entry: str = ENTRY) -> dict:
+    """Audit the conviction mechanics beyond the format checks.
+
+    The call only lands if three mechanics hold at once, so each is
+    measured rather than assumed:
+
+    - exactly one winner is named: "bitcoin beats" appears once and the
+      reverse claim never appears, so the line cannot be read as a
+      both-sides hedge;
+    - the cost asymmetry is concrete on both sides: a spending verb
+      with a scale ("burn billions") and two named inputs ("chips",
+      "power") against a numbered cap ("21-million");
+    - the punchline is the final image, so the invoice that never
+      arrives is the last thing read, with nothing after it to dilute
+      the asymmetry.
+
+    Returns the measured positions so a future edit can see how much
+    headroom each mechanic has.
+    """
+    lowered = entry.lower()
+    wins = lowered.count("bitcoin beats ai stocks")
+    if wins != 1:
+        raise ValueError(f"expected exactly one clear call, found {wins}")
+    if "ai stocks beat bitcoin" in lowered or "ai stocks beats" in lowered:
+        raise ValueError("entry also claims the reverse winner")
+    for detail in ("burn billions", "chips", "power", "21-million"):
+        if detail not in lowered:
+            raise ValueError(f"concrete detail missing: {detail!r}")
+    words = [word.strip(".,:;!?") for word in lowered.split()]
+    if words[-4:] != ["never", "sends", "an", "invoice"]:
+        raise ValueError("punchline 'never sends an invoice' must end the line")
+    if len(words) > 32:
+        raise ValueError(f"line is {len(words)} words; the call should stay tight")
+    return {
+        "call_at": lowered.index("bitcoin beats ai stocks"),
+        "treadmill_at": lowered.index("to stand still"),
+        "cap_at": lowered.index("21-million cap"),
+        "words": len(words),
+        "headroom_chars": MAX_CHARS - len(entry),
+    }
+
+
+def run_negative_tests() -> int:
+    """Feed mutated entries to the validator; every one must be rejected.
+
+    Covers each failure mode the brief cares about: over the character
+    limit, split across lines, hedged, missing one side of the call,
+    argument beats out of order, and padded with stray whitespace.
+    Returns the number of mutations correctly rejected; raises
+    AssertionError if any mutation slips through.
+    """
+    mutations = {
+        "too long": ENTRY + " " + "x" * (MAX_CHARS - len(ENTRY) + 1),
+        "multi-line": ENTRY.replace(": AI", ":\nAI"),
+        "hedged": ENTRY.replace("Bitcoin beats", "Maybe Bitcoin beats"),
+        "missing side": ENTRY.replace("AI stocks", "stocks"),
+        "beats out of order": (
+            "Bitcoin's 21-million cap never sends an invoice, so Bitcoin "
+            "beats AI stocks over the next 12 months while AI must burn "
+            "billions on chips and power to stand still."
+        ),
+        "stray whitespace": " " + ENTRY,
+        "empty": "",
+    }
+    for name, mutated in mutations.items():
+        try:
+            validate_entry(mutated)
+        except ValueError:
+            continue
+        raise AssertionError(f"negative test slipped through: {name}")
+    return len(mutations)
+
+
 def write_entry(path: str | Path = "/output/entry.txt") -> Path:
     """Validate the entry, write it to *path*, and verify by reading back.
 
@@ -135,6 +208,8 @@ def write_entry(path: str | Path = "/output/entry.txt") -> Path:
     read-back content does not match the entry exactly.
     """
     validate_entry(ENTRY)
+    audit_call(ENTRY)
+    run_negative_tests()
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(ENTRY + "\n", encoding="utf-8")
